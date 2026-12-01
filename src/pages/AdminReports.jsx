@@ -317,61 +317,77 @@ async function downloadReportsPdf(periodLabel, categoryLabel, analytics) {
   doc.text(`Generated: ${today()}`, margin, y);
   y += 24;
 
+  const summaryRows = category === 'prenatal'
+    ? [['Prenatal mothers', analytics.mothers.length, 'Currently pregnant mothers'], ['Prenatal appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => statusLabel(item.status) === 'Completed').length} completed`], ['Prenatal maternal records', analytics.rangedMaternalRecords.length, 'Prenatal assessments and visits']]
+    : category === 'postnatal'
+      ? [['Postnatal mothers', analytics.mothers.length, 'Mothers with recorded delivery'], ['Postnatal appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => statusLabel(item.status) === 'Completed').length} completed`], ['Postnatal maternal records', analytics.rangedMaternalRecords.length, 'Postnatal assessments and visits']]
+      : category === 'immunization'
+        ? [['Infants with immunization records', analytics.infants.length, 'Infants with a dose or immunization appointment'], ['Recorded vaccine doses', analytics.rangedVaccineRecords.length, 'Administered doses in the selected period'], ['Immunization appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => statusLabel(item.status) === 'Completed').length} completed`]]
+        : category === 'appointments'
+          ? [['Appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => !isCancelled(item)).length} active`], ['Completed appointments', analytics.rangedAppointments.filter(item => statusLabel(item.status) === 'Completed').length, 'Completed visits'], ['Reschedule requests', analytics.appointmentRequests.length, 'Appointment change requests']]
+          : category === 'mothers'
+            ? [['Mother records', analytics.mothers.length, `${analytics.motherStatusRows[0]?.value || 0} pregnant`], ['Maternal records', analytics.rangedMaternalRecords.length, 'Prenatal and postnatal records']]
+            : category === 'infants'
+              ? [['Infant records', analytics.infants.length, `${analytics.infants.filter(item => item.status === 'Pending approval').length} awaiting approval`], ['Growth measurements', analytics.rangedGrowthRecords.length, 'Infant measurements'], ['Vaccine doses', analytics.rangedVaccineRecords.length, 'Recorded administered doses'], ['Infant clinical records', analytics.rangedInfantRecords.length, 'Infant care records'], ['Screening records', analytics.rangedScreenings.length, 'Newborn and hearing tests']]
+              : category === 'care-requests'
+                ? [['Care requests', analytics.rangedConcerns.length, `${analytics.rangedConcerns.filter(item => String(item.status).toLowerCase() === 'pending').length} pending`]]
+                : category === 'announcements'
+                  ? [['Announcements', analytics.announcements.length, 'Published system updates']]
+                  : [['Registered mothers', analytics.mothers.length, `${analytics.motherStatusRows[0]?.value || 0} pregnant`], ['Registered infants', analytics.infants.length, `${analytics.infants.filter(item => item.status === 'Pending approval').length} awaiting approval`], ['Appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => statusLabel(item.status) === 'Completed').length} completed`], ['Recorded vaccine doses', analytics.rangedVaccineRecords.length, `${analytics.infants.filter(item => (item.vaccines || []).length > 0).length} infants reached`], ['Clinical records', analytics.clinicalCount, `${analytics.rangedGrowthRecords.length} growth measurements`], ['Caregiver links', analytics.caregivers.length, 'Active assignments'], ['Care requests', analytics.rangedConcerns.length, 'Family concerns in period'], ['Reschedule requests', analytics.appointmentRequests.length, 'All request statuses']];
   sectionTitle('Summary');
   drawTable(
     [{ label: 'Metric', width: 180 }, { label: 'Total', width: 70 }, { label: 'Notes', width: pageWidth - (margin * 2) - 250 }],
-    [
-      ['Registered mothers', analytics.mothers.length, `${analytics.motherStatusRows[0]?.value || 0} pregnant`],
-      ['Registered infants', analytics.infants.length, `${analytics.infants.filter(item => item.status === 'Pending approval').length} awaiting approval`],
-      ['Appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => statusLabel(item.status) === 'Completed').length} completed`],
-      ['Recorded vaccine doses', analytics.rangedVaccineRecords.length, `${analytics.infants.filter(item => (item.vaccines || []).length > 0).length} infants reached`],
-      ['Clinical records', analytics.clinicalCount, `${analytics.rangedGrowthRecords.length} growth measurements`],
-      ['Caregiver links', analytics.caregivers.length, 'Active assignments'],
-      ['Care requests', analytics.rangedConcerns.length, 'Family concerns in period'],
-      ['Reschedule requests', analytics.appointmentRequests.length, 'All request statuses'],
-    ],
+    summaryRows,
   );
 
-  sectionTitle('Status and activity breakdowns');
-  try {
-    drawVisualSummaries();
-  } catch (error) {
-    console.error('Analytics chart rendering failed during PDF export', error);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.setTextColor(100, 116, 139);
-    doc.text('Chart visuals could not be rendered; the report data tables are included below.', margin, y + 10);
-    y += 30;
-  }
   const breakdownRows = [
-    ...analytics.motherStatusRows.map(row => ['Mother status', row.label, row.value, `${analytics.mothers.length ? Math.round((row.value / analytics.mothers.length) * 100) : 0}%`]),
-    ...analytics.infantSexRows.map(row => ['Infant sex', row.label, row.value, `${analytics.infants.length ? Math.round((row.value / analytics.infants.length) * 100) : 0}%`]),
-    ...analytics.appointmentTypeRows.map(row => ['Appointment type', row.label, row.value, `${analytics.rangedAppointments.length ? Math.round((row.value / analytics.rangedAppointments.length) * 100) : 0}%`]),
-    ...analytics.appointmentStatusRows.map(row => ['Appointment status', row.label, row.value, `${analytics.rangedAppointments.length ? Math.round((row.value / analytics.rangedAppointments.length) * 100) : 0}%`]),
+    ...(['all', 'prenatal', 'postnatal', 'mothers'].includes(category) ? analytics.motherStatusRows.map(row => ['Mother status', row.label, row.value, `${analytics.mothers.length ? Math.round((row.value / analytics.mothers.length) * 100) : 0}%`]) : []),
+    ...(category === 'infants' ? analytics.infantSexRows.map(row => ['Infant sex', row.label, row.value, `${analytics.infants.length ? Math.round((row.value / analytics.infants.length) * 100) : 0}%`]) : []),
+    ...(['all', 'prenatal', 'postnatal', 'appointments', 'immunization'].includes(category) ? analytics.appointmentTypeRows.map(row => ['Appointment type', row.label, row.value, `${analytics.rangedAppointments.length ? Math.round((row.value / analytics.rangedAppointments.length) * 100) : 0}%`]) : []),
+    ...(['all', 'prenatal', 'postnatal', 'appointments', 'immunization'].includes(category) ? analytics.appointmentStatusRows.map(row => ['Appointment status', row.label, row.value, `${analytics.rangedAppointments.length ? Math.round((row.value / analytics.rangedAppointments.length) * 100) : 0}%`]) : []),
     ...analytics.vaccineRows.map(row => ['Immunization coverage', row.label, row.value, '—']),
-  ];
-  drawTable(
-    [{ label: 'Report', width: 125 }, { label: 'Category', width: 190 }, { label: 'Count', width: 65 }, { label: 'Share', width: pageWidth - (margin * 2) - 380 }],
-    breakdownRows,
-  );
+  ].filter(row => (category === 'all' || category === 'infants' || category === 'immunization' || row[0] !== 'Immunization coverage') && (category === 'all' || Number(row[2]) > 0));
+  if (category === 'all' || breakdownRows.length) {
+    sectionTitle(category === 'all' ? 'Status and activity breakdowns' : `${categoryLabel} breakdown`);
+    if (category === 'all') {
+      try {
+        drawVisualSummaries();
+      } catch (error) {
+        console.error('Analytics chart rendering failed during PDF export', error);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(100, 116, 139);
+        doc.text('Chart visuals could not be rendered; the report data tables are included below.', margin, y + 10);
+        y += 30;
+      }
+    }
+    drawTable(
+      [{ label: 'Report', width: 125 }, { label: 'Category', width: 190 }, { label: 'Count', width: 65 }, { label: 'Share', width: pageWidth - (margin * 2) - 380 }],
+      breakdownRows,
+    );
+  }
 
-  sectionTitle('System data inventory');
+  const inventoryRows = category === 'prenatal'
+    ? [['Prenatal mothers', analytics.mothers.length, 'Currently pregnant mothers'], ['Prenatal appointments', analytics.rangedAppointments.length, 'Prenatal clinic visits'], ['Prenatal maternal records', analytics.rangedMaternalRecords.length, 'Prenatal assessments and visits']]
+    : category === 'postnatal'
+      ? [['Postnatal mothers', analytics.mothers.length, 'Mothers with recorded delivery'], ['Postnatal appointments', analytics.rangedAppointments.length, 'Postnatal clinic visits'], ['Postnatal maternal records', analytics.rangedMaternalRecords.length, 'Postnatal assessments and visits']]
+      : category === 'immunization'
+        ? [['Infants with immunization records', analytics.infants.length, 'Infants with a dose or immunization appointment'], ['Immunization appointments', analytics.rangedAppointments.length, 'Immunization visits'], ['Vaccine records', analytics.rangedVaccineRecords.length, 'Recorded administered doses']]
+        : category === 'appointments'
+          ? [['Appointments', analytics.rangedAppointments.length, 'Appointments in the selected period'], ['Reschedule requests', analytics.appointmentRequests.length, 'Appointment change requests']]
+          : category === 'mothers'
+            ? [['Mother records', analytics.mothers.length, 'Active mother records'], ['Maternal records', analytics.rangedMaternalRecords.length, 'Prenatal and postnatal records']]
+            : category === 'infants'
+              ? [['Infant records', analytics.infants.length, 'Active infant records'], ['Growth records', analytics.rangedGrowthRecords.length, 'Infant measurements'], ['Vaccine records', analytics.rangedVaccineRecords.length, 'Recorded administered doses'], ['Infant clinical records', analytics.rangedInfantRecords.length, 'Clinical infant records'], ['Screening records', analytics.rangedScreenings.length, 'Newborn and hearing tests']]
+              : category === 'care-requests'
+                ? [['Care requests', analytics.rangedConcerns.length, 'Family health concerns']]
+                : category === 'announcements'
+                  ? [['Announcements', analytics.announcements.length, 'Published system updates']]
+                  : [['Mothers', analytics.mothers.length, `${analytics.archivedMothers} archived`], ['Infants', analytics.infants.length, `${analytics.archivedInfants} archived`], ['Appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => !isCancelled(item)).length} active`], ['Maternal records', analytics.rangedMaternalRecords.length, 'Prenatal and postnatal records'], ['Growth records', analytics.rangedGrowthRecords.length, 'Infant measurements'], ['Vaccine records', analytics.rangedVaccineRecords.length, 'Recorded administered doses'], ['Infant records', analytics.rangedInfantRecords.length, 'Clinical infant records'], ['Screening records', analytics.rangedScreenings.length, 'Newborn and hearing tests'], ['Caregiver links', analytics.caregivers.length, 'Active assignments'], ['Reschedule requests', analytics.appointmentRequests.length, 'Appointment change requests'], ['Care requests', analytics.rangedConcerns.length, 'Family health concerns'], ['Announcements', analytics.announcements.length, 'Published system updates']];
+  sectionTitle(category === 'all' ? 'System data inventory' : `${categoryLabel} data inventory`);
   drawTable(
     [{ label: 'Data set', width: 160 }, { label: 'Total', width: 65 }, { label: 'Description', width: pageWidth - (margin * 2) - 225 }],
-    [
-      ['Mothers', analytics.mothers.length, `${analytics.archivedMothers} archived`],
-      ['Infants', analytics.infants.length, `${analytics.archivedInfants} archived`],
-      ['Appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => !isCancelled(item)).length} active`],
-      ['Maternal records', analytics.rangedMaternalRecords.length, 'Prenatal and postnatal records'],
-      ['Growth records', analytics.rangedGrowthRecords.length, 'Infant measurements'],
-      ['Vaccine records', analytics.rangedVaccineRecords.length, 'Recorded administered doses'],
-      ['Infant records', analytics.rangedInfantRecords.length, 'Clinical infant records'],
-      ['Screening records', analytics.rangedScreenings.length, 'Newborn and hearing tests'],
-      ['Caregiver links', analytics.caregivers.length, 'Active assignments'],
-      ['Reschedule requests', analytics.appointmentRequests.length, 'Appointment change requests'],
-      ['Care requests', analytics.rangedConcerns.length, 'Family health concerns'],
-      ['Announcements', analytics.announcements.length, 'Published system updates'],
-    ],
+    inventoryRows,
   );
 
   sectionTitle('All records');
@@ -591,7 +607,7 @@ function ReportsAnalytics() {
     { label: 'Announcements', value: analytics.announcements.length, note: 'Published system updates' },
   ];
   return <>
-    <header className="page-header reports-page-header"><div><p className="eyebrow">MEDIMAMA ADMIN</p><h1>Analytics &amp; Statistics</h1><p>Monitor patient registration, appointments, clinical records, immunization, and family care activity.</p></div><div className="reports-header-actions"><label className="analytics-period"><span>Reporting period</span><select value={range} onChange={event => setRange(event.target.value)}><option value="all">All time</option><option value="30d">Last 30 days</option><option value="6m">Last 6 months</option><option value="year">This year</option></select></label><label className="analytics-period"><span>Report category</span><select value={category} onChange={event => setCategory(event.target.value)}>{reportCategoryOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><button type="button" className="reports-pdf-button" disabled={exporting} onClick={async () => { setExportError(''); setExporting(true); try { await downloadReportsPdf(periodLabel, categoryLabel, analytics); } catch (error) { console.error('Analytics PDF export failed', error); const detail = error instanceof Error && error.message ? `PDF export failed: ${error.message}` : 'PDF export failed. Please try again.'; setExportError(detail); } finally { setExporting(false); } }}><i className="fa-solid fa-file-pdf" aria-hidden="true" /> {exporting ? 'Generating PDF...' : 'Download PDF'}</button>{exportError && <small className="reports-pdf-error" role="alert">{exportError}</small>}</div></header>
+    <header className="page-header reports-page-header"><div><p className="eyebrow">MEDIMAMA ADMIN</p><h1>Analytics &amp; Statistics</h1><p>Monitor patient registration, appointments, clinical records, immunization, and family care activity.</p></div><div className="reports-header-actions"><label className="analytics-period"><span>Reporting period</span><select value={range} onChange={event => setRange(event.target.value)}><option value="all">All time</option><option value="30d">Last 30 days</option><option value="6m">Last 6 months</option><option value="year">This year</option></select></label><label className="analytics-period"><span>Report category</span><select value={category} onChange={event => setCategory(event.target.value)}>{reportCategoryOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><button type="button" className="reports-pdf-button" disabled={exporting} onClick={async () => { setExportError(''); setExporting(true); try { await downloadReportsPdf(periodLabel, category, analytics); } catch (error) { console.error('Analytics PDF export failed', error); const detail = error instanceof Error && error.message ? `PDF export failed: ${error.message}` : 'PDF export failed. Please try again.'; setExportError(detail); } finally { setExporting(false); } }}><i className="fa-solid fa-file-pdf" aria-hidden="true" /> {exporting ? 'Generating PDF...' : 'Download PDF'}</button>{exportError && <small className="reports-pdf-error" role="alert">{exportError}</small>}</div></header>
     <section className="analytics-period-note"><i className="fa-solid fa-circle-info" aria-hidden="true" /><span>Showing <strong>{periodLabel}</strong> · <strong>{categoryLabel}</strong>. Dashboard and downloaded PDF use the selected filters.</span></section>
     <section className="analytics-metrics" aria-label="Analytics summary">
       <MetricCard icon="fa-person-pregnant" value={analytics.mothers.length} label="Registered mothers" note={`${analytics.motherStatusRows[0]?.value || 0} pregnant`} tone="pink" />
