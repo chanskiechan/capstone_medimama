@@ -106,7 +106,7 @@ function filterReportAnalytics(source, category) {
   ];
   const reportRows = [
     ...mothers.map(item => ({ type: 'Mother', name: item.name || 'Unnamed mother', details: item.status || 'Not recorded', date: item.birthDate || 'Not recorded', status: item.status || 'Active' })),
-    ...infants.map(item => ({ type: 'Infant', name: item.name || 'Unnamed infant', details: `${item.sex || 'Sex not recorded'} - ${infantAgeStatus(item.birthDate)} - Mother: ${source.mothers.find(mother => mother.id === item.motherId)?.name || 'Not linked'}`, date: item.birthDate || 'Not recorded', status: item.status || 'Active' })),
+    ...infants.map(item => ({ type: 'Infant', name: item.name || 'Unnamed infant', details: `${item.sex || 'Sex not recorded'} - ${infantAgeStatus(item.birthDate)} - Mother: ${item.motherName || source.mothers.find(mother => mother.id === item.motherId)?.name || 'Not linked'}`, date: item.birthDate || 'Not recorded', status: item.status || 'Active' })),
     ...concerns.map(item => ({ type: 'Care request', name: item.category || 'Care request', details: item.status || 'Not recorded', date: item.created_at || 'Not recorded', status: statusLabel(item.status) })),
     ...announcements.map(item => ({ type: 'Announcement', name: 'Health center announcement', details: item.priority || 'Not recorded', date: item.created_at || 'Not recorded', status: 'Published' })),
   ];
@@ -289,11 +289,35 @@ async function downloadReportsPdf(periodLabel, category, analytics) {
     inventoryRows,
   );
 
-  sectionTitle('All records');
-  drawTable(
-    [{ label: 'Type', width: 70 }, { label: 'Name / Patient', width: 125 }, { label: 'Details', width: 184 }, { label: 'Birthdate / Date', width: 82 }, { label: 'Status', width: pageWidth - (margin * 2) - 461 }],
-    analytics.reportRows.map(row => [row.type, row.name, row.details, row.date, row.status]),
-  );
+  const showMotherList = ['all', 'prenatal', 'postnatal', 'mothers'].includes(category);
+  const showInfantList = ['all', 'immunization', 'infants'].includes(category);
+  if (showMotherList) {
+    sectionTitle('Mother list');
+    drawTable(
+      [{ label: 'Mother', width: 170 }, { label: 'Status', width: 105 }, { label: 'Birthdate', width: 90 }, { label: 'Contact', width: pageWidth - (margin * 2) - 365 }],
+      analytics.mothers.length
+        ? analytics.mothers.map(mother => [mother.name || 'Unnamed mother', mother.status || 'Not recorded', mother.birthDate || 'Not recorded', mother.contact || 'Not recorded'])
+        : [['No mothers found in selected range', '—', '—', '—']],
+    );
+  }
+  if (showInfantList) {
+    sectionTitle('Infant list');
+    drawTable(
+      [{ label: 'Infant', width: 170 }, { label: 'Sex', width: 70 }, { label: 'Birthdate', width: 90 }, { label: 'Mother', width: pageWidth - (margin * 2) - 330 }],
+      analytics.infants.length
+        ? analytics.infants.map(infant => [infant.name || 'Unnamed infant', infant.sex || 'Not recorded', infant.birthDate || 'Not recorded', infant.motherName || infant.motherId || 'Not linked'])
+        : [['No infants found in selected range', '—', '—', '—']],
+    );
+  }
+
+  const otherReportRows = analytics.reportRows.filter(row => !['Mother', 'Infant'].includes(row.type));
+  if (otherReportRows.length) {
+    sectionTitle(category === 'care-requests' ? 'Care request list' : category === 'announcements' ? 'Announcement list' : 'Other report records');
+    drawTable(
+      [{ label: 'Type', width: 90 }, { label: 'Name / Subject', width: 140 }, { label: 'Details', width: 180 }, { label: 'Date', width: 86 }, { label: 'Status', width: pageWidth - (margin * 2) - 496 }],
+      otherReportRows.map(row => [row.type, row.name, row.details, row.date, row.status]),
+    );
+  }
 
   const pageCount = doc.internal.getNumberOfPages();
   for (let page = 1; page <= pageCount; page += 1) {
@@ -445,7 +469,8 @@ function ReportsAnalytics() {
     const allMothers = (data.mothers || []).filter(isActive);
     const allInfants = (data.infants || []).filter(isActive);
     const mothers = allMothers.filter(item => patientInRange(eventValue(item)));
-    const infants = allInfants.filter(item => patientInRange(eventValue(item)));
+    const motherNames = new Map(allMothers.map(item => [item.id, item.name || 'Unnamed mother']));
+    const infants = allInfants.filter(item => patientInRange(eventValue(item))).map(item => ({ ...item, motherName: motherNames.get(item.motherId) || 'Not linked' }));
     const maternalRecords = allMothers.flatMap(mother => (mother.records || []).map(record => ({ ...record, mother_id: record.mother_id || record.motherId || mother.id })));
     const growthRecords = allInfants.flatMap(infant => (infant.growth || []).map(record => ({ ...record, infant_id: record.infant_id || record.infantId || infant.id })));
     const vaccineRecords = allInfants.flatMap(infant => (infant.vaccines || []).map(record => ({ ...record, infant_id: record.infant_id || record.infantId || infant.id })));
@@ -476,6 +501,8 @@ function ReportsAnalytics() {
     const reportRows = [
       ...mothers.map(item => ({ type: 'Mother', name: item.name || 'Unnamed mother', details: item.status || 'Not recorded', date: item.birthDate || 'Not recorded', status: item.status || 'Active' })),
       ...infants.map(item => ({ type: 'Infant', name: item.name || 'Unnamed infant', details: `${item.sex || 'Sex not recorded'} - ${infantAgeStatus(item.birthDate)} - Mother: ${allMothers.find(mother => mother.id === item.motherId)?.name || 'Not linked'}`, date: item.birthDate || 'Not recorded', status: item.status || 'Active' })),
+      ...rangedConcerns.map(item => ({ type: 'Care request', name: item.category || 'Care request', details: item.status || 'Not recorded', date: item.created_at || 'Not recorded', status: statusLabel(item.status) })),
+      ...rangedAnnouncements.map(item => ({ type: 'Announcement', name: 'Health center announcement', details: item.priority || 'Not recorded', date: item.created_at || 'Not recorded', status: 'Published' })),
     ];
     return {
       mothers, infants, caregivers, announcements: rangedAnnouncements, rangedMaternalRecords, rangedGrowthRecords, rangedVaccineRecords, rangedInfantRecords, rangedScreenings, rangedConcerns, rangedActivity, motherStatusRows, infantSexRows, vaccineRows, clinicalCount, reportRows,
