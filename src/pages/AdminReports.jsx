@@ -37,7 +37,7 @@ const reportPdfValue = value => String(value ?? '').replace(/[^\x20-\x7E\n]/g, '
 const reportPdfFileName = value => reportPdfValue(value).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'medimama';
 const loadReportPdfLogo = async () => {
   try {
-    const response = await fetch('/medimama/medimamalogo.png');
+    const response = await fetch('/medimama/barangay-bucandala-2-seal.png');
     if (!response.ok) return null;
     const blob = await response.blob();
     return await new Promise(resolve => {
@@ -64,7 +64,7 @@ async function downloadReportsPdf(periodLabel, analytics) {
     doc.setFontSize(11);
     doc.setTextColor(23, 35, 61);
     doc.text('MediMama Analytics & Reports', margin, 28);
-    if (logo) doc.addImage(logo, 'PNG', pageWidth - margin - 45, 10, 45, 36);
+    if (logo) doc.addImage(logo, 'PNG', pageWidth - margin - 36, 10, 36, 36);
     y = 62;
   };
   const newPage = () => {
@@ -194,7 +194,7 @@ async function downloadReportsPdf(periodLabel, analytics) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.setTextColor(23, 35, 61);
-  if (logo) doc.addImage(logo, 'PNG', pageWidth - margin - 70, margin - 4, 70, 56);
+  if (logo) doc.addImage(logo, 'PNG', pageWidth - margin - 56, margin - 4, 56, 56);
   doc.text('MediMama Analytics & Reports', pageWidth / 2, y + 18, { align: 'center' });
   y += 38;
   doc.setFont('helvetica', 'normal');
