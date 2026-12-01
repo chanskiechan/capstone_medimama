@@ -6,15 +6,7 @@ import { infantAgeStatus, session, today } from '../care';
 import { supabase } from '../lib/supabase';
 import './AdminReports.css';
 
-const isCancelled = appointment => String(appointment?.status || '').toLowerCase() === 'cancelled';
 const isActive = item => !item?.archived && String(item?.status || '').toLowerCase() !== 'archived';
-const appointmentType = service => {
-  const name = String(service || '').toLowerCase();
-  if (name.includes('prenatal')) return 'Prenatal';
-  if (name.includes('postnatal')) return 'Postnatal';
-  if (name.includes('immunization') || name.includes('vaccine')) return 'Immunization';
-  return 'Other';
-};
 
 const eventValue = item => item?.created_at || item?.createdAt || item?.record_date || item?.date || item?.scheduled_at || '';
 const eventDate = value => {
@@ -56,7 +48,6 @@ const reportCategoryOptions = [
   { value: 'prenatal', label: 'Prenatal care' },
   { value: 'postnatal', label: 'Postnatal care' },
   { value: 'immunization', label: 'Immunization' },
-  { value: 'appointments', label: 'Appointments' },
   { value: 'mothers', label: 'Mothers' },
   { value: 'infants', label: 'Infants' },
   { value: 'care-requests', label: 'Care requests' },
@@ -66,9 +57,6 @@ const reportCategoryLabel = value => reportCategoryOptions.find(option => option
 
 function filterReportAnalytics(source, category) {
   if (category === 'all') return source;
-  const appointmentTypeFilter = ['prenatal', 'postnatal', 'immunization'].includes(category)
-    ? category[0].toUpperCase() + category.slice(1)
-    : '';
   const categoryMothers = category === 'postnatal'
     ? source.mothers.filter(item => String(item.status).toLowerCase() === 'postnatal')
     : category === 'prenatal'
@@ -77,14 +65,9 @@ function filterReportAnalytics(source, category) {
         ? source.mothers
         : [];
   const motherIds = new Set(categoryMothers.map(item => item.id));
-  const categoryAppointments = appointmentTypeFilter
-    ? source.rangedAppointments.filter(item => appointmentType(item.service) === appointmentTypeFilter)
-    : category === 'appointments'
-      ? source.rangedAppointments
-      : [];
-  const categoryAppointmentPatientIds = new Set(categoryAppointments.map(item => item.patientId).filter(Boolean));
+  const immunizedInfantIds = new Set(source.rangedVaccineRecords.map(item => item.infant_id || item.infantId).filter(Boolean));
   const categoryInfants = category === 'immunization'
-    ? source.infants.filter(item => (item.vaccines || []).length > 0 || categoryAppointmentPatientIds.has(item.id))
+    ? source.infants.filter(item => immunizedInfantIds.has(item.id))
     : category === 'infants'
       ? source.infants
       : [];
@@ -108,16 +91,12 @@ function filterReportAnalytics(source, category) {
   const announcements = category === 'announcements' ? source.announcements : [];
   const mothers = categoryMothers;
   const infants = categoryInfants;
-  const appointments = categoryAppointments;
-  const appointmentStatusRows = ['Pending', 'Confirmed', 'Rescheduled', 'Completed', 'Cancelled'].map(label => ({ label, value: appointments.filter(item => statusLabel(item.status) === label).length, color: label.toLowerCase() }));
-  const appointmentTypeRows = ['Prenatal', 'Postnatal', 'Immunization', 'Other'].map(label => ({ label, value: appointments.filter(item => appointmentType(item.service) === label).length, color: label.toLowerCase() }));
   const motherStatusRows = [{ label: 'Pregnant', value: mothers.filter(item => String(item.status).toLowerCase() !== 'postnatal').length, color: 'pregnant' }, { label: 'Postnatal / delivered', value: mothers.filter(item => String(item.status).toLowerCase() === 'postnatal').length, color: 'postnatal' }];
   const infantSexRows = [{ label: 'Male', value: infants.filter(item => String(item.sex || '').toLowerCase() === 'male').length, color: 'male' }, { label: 'Female', value: infants.filter(item => String(item.sex || '').toLowerCase() === 'female').length, color: 'female' }, { label: 'Not recorded', value: infants.filter(item => !['male', 'female'].includes(String(item.sex || '').toLowerCase())).length, color: 'other' }];
   const vaccineRows = [{ label: 'Recorded doses', value: vaccineRecords.length, color: 'completed' }, { label: 'Infants with a dose', value: infants.filter(item => (item.vaccines || []).length > 0).length, color: 'pending' }];
   const rangedActivity = [
     ...mothers.map(item => ({ date: eventValue(item) })),
     ...infants.map(item => ({ date: eventValue(item) })),
-    ...appointments.map(item => ({ date: item.date || item.scheduled_at })),
     ...maternalRecords.map(item => ({ date: item.date || item.record_date })),
     ...growthRecords.map(item => ({ date: item.date || item.measured_at })),
     ...vaccineRecords.map(item => ({ date: item.date || item.administered_at })),
@@ -128,7 +107,6 @@ function filterReportAnalytics(source, category) {
   const reportRows = [
     ...mothers.map(item => ({ type: 'Mother', name: item.name || 'Unnamed mother', details: item.status || 'Not recorded', date: item.birthDate || 'Not recorded', status: item.status || 'Active' })),
     ...infants.map(item => ({ type: 'Infant', name: item.name || 'Unnamed infant', details: `${item.sex || 'Sex not recorded'} - ${infantAgeStatus(item.birthDate)} - Mother: ${source.mothers.find(mother => mother.id === item.motherId)?.name || 'Not linked'}`, date: item.birthDate || 'Not recorded', status: item.status || 'Active' })),
-    ...appointments.filter(item => !isCancelled(item)).map(item => ({ type: 'Appointment', name: item.patient || 'Linked patient', details: `${item.service || 'Appointment'}${item.date ? ` - ${item.date}${item.time ? ` at ${item.time}` : ''}` : ''}`, date: item.date || 'Not recorded', status: statusLabel(item.status) })),
     ...concerns.map(item => ({ type: 'Care request', name: item.category || 'Care request', details: item.status || 'Not recorded', date: item.created_at || 'Not recorded', status: statusLabel(item.status) })),
     ...announcements.map(item => ({ type: 'Announcement', name: 'Health center announcement', details: item.priority || 'Not recorded', date: item.created_at || 'Not recorded', status: 'Published' })),
   ];
@@ -136,11 +114,8 @@ function filterReportAnalytics(source, category) {
     ...source,
     mothers,
     infants,
-    appointments,
     caregivers: [],
-    appointmentRequests: category === 'appointments' ? source.appointmentRequests : [],
     announcements,
-    rangedAppointments: appointments,
     rangedMaternalRecords: maternalRecords,
     rangedGrowthRecords: growthRecords,
     rangedVaccineRecords: vaccineRecords,
@@ -148,8 +123,6 @@ function filterReportAnalytics(source, category) {
     rangedScreenings: screenings,
     rangedConcerns: concerns,
     rangedActivity,
-    appointmentStatusRows,
-    appointmentTypeRows,
     motherStatusRows,
     infantSexRows,
     vaccineRows,
@@ -225,80 +198,29 @@ async function downloadReportsPdf(periodLabel, category, analytics) {
     });
     y += 16;
   };
-  const chartColor = color => ({
-    pregnant: [215, 95, 145],
-    postnatal: [41, 146, 108],
-    male: [77, 124, 244],
-    female: [215, 95, 145],
-    prenatal: [125, 85, 213],
-    postnatalAppointment: [41, 146, 108],
-    immunization: [41, 146, 108],
-    other: [154, 166, 184],
-  }[color] || [77, 124, 244]);
-  const drawPie = (rows, total, centerX, centerY, radius) => {
-    doc.setFillColor(237, 241, 247);
-    doc.circle(centerX, centerY, radius, 'F');
-    const denominator = total || rows.reduce((sum, row) => sum + row.value, 0);
-    let angle = -Math.PI / 2;
-    rows.filter(row => row.value > 0).forEach(row => {
-      const nextAngle = angle + ((row.value / denominator) * Math.PI * 2);
-      const steps = Math.max(2, Math.ceil((nextAngle - angle) * 16));
-      const points = [[centerX, centerY]];
-      for (let index = 0; index <= steps; index += 1) {
-        const pointAngle = angle + ((nextAngle - angle) * index / steps);
-        points.push([centerX + Math.cos(pointAngle) * radius, centerY + Math.sin(pointAngle) * radius]);
-      }
-      doc.setFillColor(...chartColor(row.color));
-      doc.setDrawColor(255, 255, 255);
-      doc.setLineWidth(0.8);
-      for (let index = 1; index < points.length - 1; index += 1) {
-        doc.triangle(centerX, centerY, points[index][0], points[index][1], points[index + 1][0], points[index + 1][1], 'FD');
-      }
-      angle = nextAngle;
-    });
-  };
-  const drawVisualSummaries = () => {
-    const chartHeight = 190;
+  const drawBarGraph = rows => {
+    const rowHeight = 26;
+    const chartHeight = 18 + (rows.length * rowHeight);
     if (y + chartHeight > pageHeight - margin) newPage();
-    const top = y;
-    const pieCenterX = margin + 82;
-    const pieCenterY = top + 98;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
-    doc.setTextColor(38, 59, 91);
-    doc.text('Mother status', margin, top + 14);
-    drawPie(analytics.motherStatusRows, analytics.mothers.length, pieCenterX, pieCenterY, 60);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.setTextColor(82, 98, 125);
-    analytics.motherStatusRows.forEach((row, index) => {
-      const legendY = top + 58 + (index * 28);
-      doc.setFillColor(...chartColor(row.color));
-      doc.circle(margin + 150, legendY - 3, 4, 'F');
-      doc.text(`${reportPdfValue(row.label)}: ${row.value} (${analytics.mothers.length ? Math.round((row.value / analytics.mothers.length) * 100) : 0}%)`, margin + 160, legendY);
-    });
-
-    const barX = margin + 280;
-    const barWidth = pageWidth - margin - barX - 8;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
-    doc.setTextColor(38, 59, 91);
-    doc.text('Appointment type', barX, top + 14);
-    const max = Math.max(1, ...analytics.appointmentTypeRows.map(row => row.value));
-    analytics.appointmentTypeRows.forEach((row, index) => {
-      const rowY = top + 42 + (index * 30);
+    const labelWidth = 178;
+    const barWidth = pageWidth - (margin * 2) - labelWidth - 38;
+    const maxValue = Math.max(1, ...rows.map(row => Number(row[1]) || 0));
+    rows.forEach((row, index) => {
+      const value = Number(row[1]) || 0;
+      const rowY = y + (index * rowHeight);
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.setTextColor(82, 98, 125);
-      doc.text(reportPdfValue(row.label), barX, rowY);
+      doc.setFontSize(8.5);
+      doc.setTextColor(64, 80, 106);
+      doc.text(reportPdfValue(row[0]), margin, rowY + 14, { maxWidth: labelWidth - 10 });
       doc.setFillColor(237, 241, 247);
-      doc.roundedRect(barX, rowY + 6, barWidth - 30, 8, 4, 4, 'F');
-      doc.setFillColor(...chartColor(row.color));
-      doc.roundedRect(barX, rowY + 6, Math.max(row.value ? 4 : 0, ((row.value / max) * (barWidth - 30))), 8, 4, 4, 'F');
+      doc.roundedRect(margin + labelWidth, rowY + 5, barWidth, 10, 5, 5, 'F');
+      doc.setFillColor(77, 124, 244);
+      doc.roundedRect(margin + labelWidth, rowY + 5, value ? Math.max(4, (value / maxValue) * barWidth) : 0, 10, 5, 5, 'F');
+      doc.setFont('helvetica', 'bold');
       doc.setTextColor(38, 59, 91);
-      doc.text(String(row.value), barX + barWidth - 20, rowY + 13, { align: 'right' });
+      doc.text(String(value), pageWidth - margin, rowY + 14, { align: 'right' });
     });
-    y = top + chartHeight;
+    y += chartHeight + 12;
   };
 
   doc.setFont('helvetica', 'bold');
@@ -319,14 +241,12 @@ async function downloadReportsPdf(periodLabel, category, analytics) {
   y += 24;
 
   const summaryRows = category === 'prenatal'
-    ? [['Prenatal mothers', analytics.mothers.length, 'Currently pregnant mothers'], ['Prenatal appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => statusLabel(item.status) === 'Completed').length} completed`], ['Prenatal maternal records', analytics.rangedMaternalRecords.length, 'Prenatal assessments and visits']]
+    ? [['Prenatal mothers', analytics.mothers.length, 'Currently pregnant mothers'], ['Prenatal maternal records', analytics.rangedMaternalRecords.length, 'Prenatal assessments and visits']]
     : category === 'postnatal'
-      ? [['Postnatal mothers', analytics.mothers.length, 'Mothers with recorded delivery'], ['Postnatal appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => statusLabel(item.status) === 'Completed').length} completed`], ['Postnatal maternal records', analytics.rangedMaternalRecords.length, 'Postnatal assessments and visits']]
+      ? [['Postnatal mothers', analytics.mothers.length, 'Mothers with recorded delivery'], ['Postnatal maternal records', analytics.rangedMaternalRecords.length, 'Postnatal assessments and visits']]
       : category === 'immunization'
-        ? [['Infants with immunization records', analytics.infants.length, 'Infants with a dose or immunization appointment'], ['Recorded vaccine doses', analytics.rangedVaccineRecords.length, 'Administered doses in the selected period'], ['Immunization appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => statusLabel(item.status) === 'Completed').length} completed`]]
-        : category === 'appointments'
-          ? [['Appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => !isCancelled(item)).length} active`], ['Completed appointments', analytics.rangedAppointments.filter(item => statusLabel(item.status) === 'Completed').length, 'Completed visits'], ['Reschedule requests', analytics.appointmentRequests.length, 'Appointment change requests']]
-          : category === 'mothers'
+        ? [['Infants with immunization records', analytics.infants.length, 'Infants with a recorded dose'], ['Recorded vaccine doses', analytics.rangedVaccineRecords.length, 'Administered doses in the selected period']]
+        : category === 'mothers'
             ? [['Mother records', analytics.mothers.length, `${analytics.motherStatusRows[0]?.value || 0} pregnant`], ['Maternal records', analytics.rangedMaternalRecords.length, 'Prenatal and postnatal records']]
             : category === 'infants'
               ? [['Infant records', analytics.infants.length, `${analytics.infants.filter(item => item.status === 'Pending approval').length} awaiting approval`], ['Growth measurements', analytics.rangedGrowthRecords.length, 'Infant measurements'], ['Vaccine doses', analytics.rangedVaccineRecords.length, 'Recorded administered doses'], ['Infant clinical records', analytics.rangedInfantRecords.length, 'Infant care records'], ['Screening records', analytics.rangedScreenings.length, 'Newborn and hearing tests']]
@@ -334,49 +254,27 @@ async function downloadReportsPdf(periodLabel, category, analytics) {
                 ? [['Care requests', analytics.rangedConcerns.length, `${analytics.rangedConcerns.filter(item => String(item.status).toLowerCase() === 'pending').length} pending`]]
                 : category === 'announcements'
                   ? [['Announcements', analytics.announcements.length, 'Published system updates']]
-                  : [['Registered mothers', analytics.mothers.length, `${analytics.motherStatusRows[0]?.value || 0} pregnant`], ['Registered infants', analytics.infants.length, `${analytics.infants.filter(item => item.status === 'Pending approval').length} awaiting approval`], ['Appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => statusLabel(item.status) === 'Completed').length} completed`], ['Recorded vaccine doses', analytics.rangedVaccineRecords.length, `${analytics.infants.filter(item => (item.vaccines || []).length > 0).length} infants reached`], ['Clinical records', analytics.clinicalCount, `${analytics.rangedGrowthRecords.length} growth measurements`], ['Caregiver links', analytics.caregivers.length, 'Active assignments'], ['Care requests', analytics.rangedConcerns.length, 'Family concerns in period'], ['Reschedule requests', analytics.appointmentRequests.length, 'All request statuses']];
+                  : [['Registered mothers', analytics.mothers.length, `${analytics.motherStatusRows[0]?.value || 0} pregnant`], ['Registered infants', analytics.infants.length, `${analytics.infants.filter(item => item.status === 'Pending approval').length} awaiting approval`], ['Recorded vaccine doses', analytics.rangedVaccineRecords.length, `${analytics.infants.filter(item => (item.vaccines || []).length > 0).length} infants reached`], ['Clinical records', analytics.clinicalCount, `${analytics.rangedGrowthRecords.length} growth measurements`], ['Caregiver links', analytics.caregivers.length, 'Active assignments'], ['Care requests', analytics.rangedConcerns.length, 'Family concerns in period']];
   sectionTitle('Summary');
-  drawTable(
-    [{ label: 'Metric', width: 180 }, { label: 'Total', width: 70 }, { label: 'Notes', width: pageWidth - (margin * 2) - 250 }],
-    summaryRows,
-  );
+  drawBarGraph(summaryRows.map(row => [row[0], row[1]]));
 
   const breakdownRows = [
     ...(['all', 'prenatal', 'postnatal', 'mothers'].includes(category) ? analytics.motherStatusRows.map(row => ['Mother status', row.label, row.value, `${analytics.mothers.length ? Math.round((row.value / analytics.mothers.length) * 100) : 0}%`]) : []),
     ...(category === 'infants' ? analytics.infantSexRows.map(row => ['Infant sex', row.label, row.value, `${analytics.infants.length ? Math.round((row.value / analytics.infants.length) * 100) : 0}%`]) : []),
-    ...(['all', 'prenatal', 'postnatal', 'appointments', 'immunization'].includes(category) ? analytics.appointmentTypeRows.map(row => ['Appointment type', row.label, row.value, `${analytics.rangedAppointments.length ? Math.round((row.value / analytics.rangedAppointments.length) * 100) : 0}%`]) : []),
-    ...(['all', 'prenatal', 'postnatal', 'appointments', 'immunization'].includes(category) ? analytics.appointmentStatusRows.map(row => ['Appointment status', row.label, row.value, `${analytics.rangedAppointments.length ? Math.round((row.value / analytics.rangedAppointments.length) * 100) : 0}%`]) : []),
     ...analytics.vaccineRows.map(row => ['Immunization coverage', row.label, row.value, '—']),
   ].filter(row => (category === 'all' || category === 'infants' || category === 'immunization' || row[0] !== 'Immunization coverage') && (category === 'all' || Number(row[2]) > 0));
   if (category === 'all' || breakdownRows.length) {
     sectionTitle(category === 'all' ? 'Status and activity breakdowns' : `${categoryLabel} breakdown`);
-    if (category === 'all') {
-      try {
-        drawVisualSummaries();
-      } catch (error) {
-        console.error('Analytics chart rendering failed during PDF export', error);
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9);
-        doc.setTextColor(100, 116, 139);
-        doc.text('Chart visuals could not be rendered; the report data tables are included below.', margin, y + 10);
-        y += 30;
-      }
-    }
-    drawTable(
-      [{ label: 'Report', width: 125 }, { label: 'Category', width: 190 }, { label: 'Count', width: 65 }, { label: 'Share', width: pageWidth - (margin * 2) - 380 }],
-      breakdownRows,
-    );
+    drawBarGraph(breakdownRows.map(row => [`${row[0]}: ${row[1]}`, row[2]]));
   }
 
   const inventoryRows = category === 'prenatal'
-    ? [['Prenatal mothers', analytics.mothers.length, 'Currently pregnant mothers'], ['Prenatal appointments', analytics.rangedAppointments.length, 'Prenatal clinic visits'], ['Prenatal maternal records', analytics.rangedMaternalRecords.length, 'Prenatal assessments and visits']]
+    ? [['Prenatal mothers', analytics.mothers.length, 'Currently pregnant mothers'], ['Prenatal maternal records', analytics.rangedMaternalRecords.length, 'Prenatal assessments and visits']]
     : category === 'postnatal'
-      ? [['Postnatal mothers', analytics.mothers.length, 'Mothers with recorded delivery'], ['Postnatal appointments', analytics.rangedAppointments.length, 'Postnatal clinic visits'], ['Postnatal maternal records', analytics.rangedMaternalRecords.length, 'Postnatal assessments and visits']]
+      ? [['Postnatal mothers', analytics.mothers.length, 'Mothers with recorded delivery'], ['Postnatal maternal records', analytics.rangedMaternalRecords.length, 'Postnatal assessments and visits']]
       : category === 'immunization'
-        ? [['Infants with immunization records', analytics.infants.length, 'Infants with a dose or immunization appointment'], ['Immunization appointments', analytics.rangedAppointments.length, 'Immunization visits'], ['Vaccine records', analytics.rangedVaccineRecords.length, 'Recorded administered doses']]
-        : category === 'appointments'
-          ? [['Appointments', analytics.rangedAppointments.length, 'Appointments in the selected period'], ['Reschedule requests', analytics.appointmentRequests.length, 'Appointment change requests']]
-          : category === 'mothers'
+        ? [['Infants with immunization records', analytics.infants.length, 'Infants with a recorded dose'], ['Vaccine records', analytics.rangedVaccineRecords.length, 'Recorded administered doses']]
+        : category === 'mothers'
             ? [['Mother records', analytics.mothers.length, 'Active mother records'], ['Maternal records', analytics.rangedMaternalRecords.length, 'Prenatal and postnatal records']]
             : category === 'infants'
               ? [['Infant records', analytics.infants.length, 'Active infant records'], ['Growth records', analytics.rangedGrowthRecords.length, 'Infant measurements'], ['Vaccine records', analytics.rangedVaccineRecords.length, 'Recorded administered doses'], ['Infant clinical records', analytics.rangedInfantRecords.length, 'Clinical infant records'], ['Screening records', analytics.rangedScreenings.length, 'Newborn and hearing tests']]
@@ -384,7 +282,7 @@ async function downloadReportsPdf(periodLabel, category, analytics) {
                 ? [['Care requests', analytics.rangedConcerns.length, 'Family health concerns']]
                 : category === 'announcements'
                   ? [['Announcements', analytics.announcements.length, 'Published system updates']]
-                  : [['Mothers', analytics.mothers.length, `${analytics.archivedMothers} archived`], ['Infants', analytics.infants.length, `${analytics.archivedInfants} archived`], ['Appointments', analytics.rangedAppointments.length, `${analytics.rangedAppointments.filter(item => !isCancelled(item)).length} active`], ['Maternal records', analytics.rangedMaternalRecords.length, 'Prenatal and postnatal records'], ['Growth records', analytics.rangedGrowthRecords.length, 'Infant measurements'], ['Vaccine records', analytics.rangedVaccineRecords.length, 'Recorded administered doses'], ['Infant records', analytics.rangedInfantRecords.length, 'Clinical infant records'], ['Screening records', analytics.rangedScreenings.length, 'Newborn and hearing tests'], ['Caregiver links', analytics.caregivers.length, 'Active assignments'], ['Reschedule requests', analytics.appointmentRequests.length, 'Appointment change requests'], ['Care requests', analytics.rangedConcerns.length, 'Family health concerns'], ['Announcements', analytics.announcements.length, 'Published system updates']];
+                  : [['Mothers', analytics.mothers.length, `${analytics.archivedMothers} archived`], ['Infants', analytics.infants.length, `${analytics.archivedInfants} archived`], ['Maternal records', analytics.rangedMaternalRecords.length, 'Prenatal and postnatal records'], ['Growth records', analytics.rangedGrowthRecords.length, 'Infant measurements'], ['Vaccine records', analytics.rangedVaccineRecords.length, 'Recorded administered doses'], ['Infant records', analytics.rangedInfantRecords.length, 'Clinical infant records'], ['Screening records', analytics.rangedScreenings.length, 'Newborn and hearing tests'], ['Caregiver links', analytics.caregivers.length, 'Active assignments'], ['Care requests', analytics.rangedConcerns.length, 'Family health concerns'], ['Announcements', analytics.announcements.length, 'Published system updates']];
   sectionTitle(category === 'all' ? 'System data inventory' : `${categoryLabel} data inventory`);
   drawTable(
     [{ label: 'Data set', width: 160 }, { label: 'Total', width: 65 }, { label: 'Description', width: pageWidth - (margin * 2) - 225 }],
@@ -529,102 +427,93 @@ function AnalyticsInventory({ rows }) {
 function ReportsAnalytics() {
   const { data } = useStore();
   const extras = useReportExtras();
-  const [range, setRange] = useState('all');
+  const [startDate, setStartDate] = useState(() => `${new Date().getFullYear()}-01-01`);
+  const [endDate, setEndDate] = useState(today());
   const [category, setCategory] = useState('all');
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const baseAnalytics = useMemo(() => {
-    const mothers = (data.mothers || []).filter(isActive);
-    const infants = (data.infants || []).filter(isActive);
-    const appointments = data.appointments || [];
-    const appointmentRequests = data.appointmentRequests || [];
     const caregivers = (data.caregivers || []).filter(item => String(item.status || '').toLowerCase() !== 'archived');
-    const maternalRecords = mothers.flatMap(mother => mother.records || []);
-    const growthRecords = infants.flatMap(infant => infant.growth || []);
-    const vaccineRecords = infants.flatMap(infant => infant.vaccines || []);
-    const infantRecords = infants.flatMap(infant => infant.records || []);
-    const screenings = infants.flatMap(infant => infant.screenings || []);
-    const start = new Date();
-    if (range === '30d') start.setDate(start.getDate() - 30);
-    if (range === '6m') start.setMonth(start.getMonth() - 6);
-    if (range === 'year') { start.setMonth(0); start.setDate(1); }
+    const start = startDate ? new Date(`${startDate}T00:00:00`) : null;
+    const end = endDate ? new Date(`${endDate}T23:59:59`) : null;
     const inRange = value => {
-      if (range === 'all') return true;
+      if (!start && !end) return true;
       const date = eventDate(value);
-      return date ? date >= start : false;
+      return date ? (!start || date >= start) && (!end || date <= end) : false;
     };
-    const rangedAppointments = appointments.filter(item => inRange(item.date || item.scheduled_at || item.created_at));
+    const patientInRange = value => !value || inRange(value);
+    const allMothers = (data.mothers || []).filter(isActive);
+    const allInfants = (data.infants || []).filter(isActive);
+    const mothers = allMothers.filter(item => patientInRange(eventValue(item)));
+    const infants = allInfants.filter(item => patientInRange(eventValue(item)));
+    const maternalRecords = allMothers.flatMap(mother => (mother.records || []).map(record => ({ ...record, mother_id: record.mother_id || record.motherId || mother.id })));
+    const growthRecords = allInfants.flatMap(infant => (infant.growth || []).map(record => ({ ...record, infant_id: record.infant_id || record.infantId || infant.id })));
+    const vaccineRecords = allInfants.flatMap(infant => (infant.vaccines || []).map(record => ({ ...record, infant_id: record.infant_id || record.infantId || infant.id })));
+    const infantRecords = allInfants.flatMap(infant => (infant.records || []).map(record => ({ ...record, infant_id: record.infant_id || record.infantId || infant.id })));
+    const screenings = allInfants.flatMap(infant => (infant.screenings || []).map(record => ({ ...record, infant_id: record.infant_id || record.infantId || infant.id })));
     const rangedMaternalRecords = maternalRecords.filter(item => inRange(item.date || item.record_date));
     const rangedGrowthRecords = growthRecords.filter(item => inRange(item.date || item.measured_at));
     const rangedVaccineRecords = vaccineRecords.filter(item => inRange(item.date || item.administered_at));
     const rangedInfantRecords = infantRecords.filter(item => inRange(item.date || item.record_date));
     const rangedScreenings = screenings.filter(item => inRange(item.date || item.record_date));
     const rangedConcerns = extras.concerns.filter(item => inRange(item.created_at));
+    const rangedAnnouncements = extras.announcements.filter(item => inRange(item.created_at));
     const rangedActivity = [
       ...mothers.map(item => ({ date: eventValue(item) })),
       ...infants.map(item => ({ date: eventValue(item) })),
-      ...rangedAppointments.map(item => ({ date: item.date || item.scheduled_at })),
       ...rangedMaternalRecords.map(item => ({ date: item.date || item.record_date })),
       ...rangedGrowthRecords.map(item => ({ date: item.date || item.measured_at })),
       ...rangedVaccineRecords.map(item => ({ date: item.date || item.administered_at })),
       ...rangedInfantRecords.map(item => ({ date: item.date || item.record_date })),
       ...rangedConcerns.map(item => ({ date: item.created_at })),
+      ...rangedAnnouncements.map(item => ({ date: item.created_at })),
     ];
-    const appointmentStatusRows = ['Pending', 'Confirmed', 'Rescheduled', 'Completed', 'Cancelled'].map(label => ({ label, value: rangedAppointments.filter(item => statusLabel(item.status) === label).length, color: label.toLowerCase() }));
-    const appointmentTypeRows = ['Prenatal', 'Postnatal', 'Immunization', 'Other'].map(label => ({ label, value: rangedAppointments.filter(item => appointmentType(item.service) === label).length, color: label.toLowerCase() }));
     const motherStatusRows = [{ label: 'Pregnant', value: mothers.filter(item => String(item.status).toLowerCase() !== 'postnatal').length, color: 'pregnant' }, { label: 'Postnatal / delivered', value: mothers.filter(item => String(item.status).toLowerCase() === 'postnatal').length, color: 'postnatal' }];
     const infantSexRows = [{ label: 'Male', value: infants.filter(item => String(item.sex || '').toLowerCase() === 'male').length, color: 'male' }, { label: 'Female', value: infants.filter(item => String(item.sex || '').toLowerCase() === 'female').length, color: 'female' }, { label: 'Not recorded', value: infants.filter(item => !['male', 'female'].includes(String(item.sex || '').toLowerCase())).length, color: 'other' }];
-    const vaccineRows = [{ label: 'Recorded doses', value: rangedVaccineRecords.length, color: 'completed' }, { label: 'Infants with a dose', value: infants.filter(item => (item.vaccines || []).length > 0).length, color: 'pending' }];
+    const infantsWithDoseInRange = new Set(rangedVaccineRecords.map(item => item.infant_id || item.infantId).filter(Boolean));
+    const vaccineRows = [{ label: 'Recorded doses', value: rangedVaccineRecords.length, color: 'completed' }, { label: 'Infants with a dose', value: infantsWithDoseInRange.size, color: 'pending' }];
     const clinicalCount = rangedMaternalRecords.length + rangedGrowthRecords.length + rangedInfantRecords.length + rangedScreenings.length;
     const reportRows = [
       ...mothers.map(item => ({ type: 'Mother', name: item.name || 'Unnamed mother', details: item.status || 'Not recorded', date: item.birthDate || 'Not recorded', status: item.status || 'Active' })),
-      ...infants.map(item => ({ type: 'Infant', name: item.name || 'Unnamed infant', details: `${item.sex || 'Sex not recorded'} - ${infantAgeStatus(item.birthDate)} - Mother: ${mothers.find(mother => mother.id === item.motherId)?.name || 'Not linked'}`, date: item.birthDate || 'Not recorded', status: item.status || 'Active' })),
-      ...appointments.filter(item => !isCancelled(item)).map(item => {
-        const patient = [...mothers, ...infants].find(record => record.id === item.patientId);
-        return { type: 'Appointment', name: item.patient || patient?.name || 'Linked patient', details: `${item.service || 'Appointment'}${item.date ? ` - ${item.date}${item.time ? ` at ${item.time}` : ''}` : ''}`, date: item.date || 'Not recorded', status: statusLabel(item.status) };
-      }),
+      ...infants.map(item => ({ type: 'Infant', name: item.name || 'Unnamed infant', details: `${item.sex || 'Sex not recorded'} - ${infantAgeStatus(item.birthDate)} - Mother: ${allMothers.find(mother => mother.id === item.motherId)?.name || 'Not linked'}`, date: item.birthDate || 'Not recorded', status: item.status || 'Active' })),
     ];
     return {
-      mothers, infants, appointments, caregivers, appointmentRequests, announcements: extras.announcements, rangedAppointments, rangedMaternalRecords, rangedGrowthRecords, rangedVaccineRecords, rangedInfantRecords, rangedScreenings, rangedConcerns, rangedActivity, appointmentStatusRows, appointmentTypeRows, motherStatusRows, infantSexRows, vaccineRows, clinicalCount, reportRows,
+      mothers, infants, caregivers, announcements: rangedAnnouncements, rangedMaternalRecords, rangedGrowthRecords, rangedVaccineRecords, rangedInfantRecords, rangedScreenings, rangedConcerns, rangedActivity, motherStatusRows, infantSexRows, vaccineRows, clinicalCount, reportRows,
       archivedMothers: (data.mothers || []).filter(item => !isActive(item)).length,
       archivedInfants: (data.infants || []).filter(item => !isActive(item)).length,
     };
-  }, [data, extras.concerns, extras.announcements, range]);
+  }, [data, extras.concerns, extras.announcements, startDate, endDate]);
   const analytics = useMemo(() => filterReportAnalytics(baseAnalytics, category), [baseAnalytics, category]);
-  const periodLabel = { all: 'All time', '30d': 'Last 30 days', '6m': 'Last 6 months', year: 'This year' }[range];
+  const periodLabel = `${startDate || 'Beginning'} to ${endDate || 'Present'}`;
   const categoryLabel = reportCategoryLabel(category);
+  const dateRangeError = startDate && endDate && startDate > endDate ? 'Start date cannot be later than end date.' : '';
   const inventory = [
     { label: 'Mothers', value: analytics.mothers.length, note: `${analytics.archivedMothers} archived` },
     { label: 'Infants', value: analytics.infants.length, note: `${analytics.archivedInfants} archived` },
-    { label: 'Appointments', value: analytics.rangedAppointments.length, note: `${analytics.rangedAppointments.filter(item => !isCancelled(item)).length} active` },
     { label: 'Maternal records', value: analytics.rangedMaternalRecords.length, note: 'Prenatal and postnatal records' },
     { label: 'Growth records', value: analytics.rangedGrowthRecords.length, note: 'Infant measurements' },
     { label: 'Vaccine records', value: analytics.rangedVaccineRecords.length, note: 'Recorded administered doses' },
     { label: 'Infant records', value: analytics.rangedInfantRecords.length, note: 'Clinical infant records' },
     { label: 'Screening records', value: analytics.rangedScreenings.length, note: 'Newborn and hearing tests' },
     { label: 'Caregiver links', value: analytics.caregivers.length, note: 'Active assignments' },
-    { label: 'Reschedule requests', value: analytics.appointmentRequests.length, note: 'Appointment change requests' },
     { label: 'Care requests', value: analytics.rangedConcerns.length, note: 'Family health concerns' },
     { label: 'Announcements', value: analytics.announcements.length, note: 'Published system updates' },
   ];
   return <>
-    <header className="page-header reports-page-header"><div><p className="eyebrow">MEDIMAMA ADMIN</p><h1>Analytics &amp; Statistics</h1><p>Monitor patient registration, appointments, clinical records, immunization, and family care activity.</p></div><div className="reports-header-actions"><label className="analytics-period"><span>Reporting period</span><select value={range} onChange={event => setRange(event.target.value)}><option value="all">All time</option><option value="30d">Last 30 days</option><option value="6m">Last 6 months</option><option value="year">This year</option></select></label><label className="analytics-period"><span>Report category</span><select value={category} onChange={event => setCategory(event.target.value)}>{reportCategoryOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><button type="button" className="reports-pdf-button" disabled={exporting} onClick={async () => { setExportError(''); setExporting(true); try { await downloadReportsPdf(periodLabel, category, analytics); } catch (error) { console.error('Analytics PDF export failed', error); const detail = error instanceof Error && error.message ? `PDF export failed: ${error.message}` : 'PDF export failed. Please try again.'; setExportError(detail); } finally { setExporting(false); } }}><i className="fa-solid fa-file-pdf" aria-hidden="true" /> {exporting ? 'Generating PDF...' : 'Download PDF'}</button>{exportError && <small className="reports-pdf-error" role="alert">{exportError}</small>}</div></header>
+    <section className="reports-date-filter" aria-label="Report date range"><label><span>Start date</span><input type="date" value={startDate} onChange={event => setStartDate(event.target.value)} required /></label><label><span>End date</span><input type="date" value={endDate} onChange={event => setEndDate(event.target.value)} required /></label>{dateRangeError && <small className="reports-pdf-error" role="alert">{dateRangeError}</small>}</section>
+    <header className="page-header reports-page-header"><div><p className="eyebrow">MEDIMAMA ADMIN</p><h1>Analytics &amp; Statistics</h1><p>Monitor patient registration, clinical records, immunization, and family care activity.</p></div><div className="reports-header-actions"><label className="analytics-period"><span>Report category</span><select value={category} onChange={event => setCategory(event.target.value)}>{reportCategoryOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><button type="button" className="reports-pdf-button" disabled={exporting || Boolean(dateRangeError)} onClick={async () => { setExportError(''); setExporting(true); try { await downloadReportsPdf(periodLabel, category, analytics); } catch (error) { console.error('Analytics PDF export failed', error); const detail = error instanceof Error && error.message ? `PDF export failed: ${error.message}` : 'PDF export failed. Please try again.'; setExportError(detail); } finally { setExporting(false); } }}><i className="fa-solid fa-file-pdf" aria-hidden="true" /> {exporting ? 'Generating PDF...' : 'Download PDF'}</button>{exportError && <small className="reports-pdf-error" role="alert">{exportError}</small>}</div></header>
     <section className="analytics-period-note"><i className="fa-solid fa-circle-info" aria-hidden="true" /><span>Showing <strong>{periodLabel}</strong> · <strong>{categoryLabel}</strong>. Dashboard and downloaded PDF use the selected filters.</span></section>
     <section className="analytics-metrics" aria-label="Analytics summary">
       <MetricCard icon="fa-person-pregnant" value={analytics.mothers.length} label="Registered mothers" note={`${analytics.motherStatusRows[0]?.value || 0} pregnant`} tone="pink" />
       <MetricCard icon="fa-baby" value={analytics.infants.length} label="Registered infants" note={`${analytics.infants.filter(item => item.status === 'Pending approval').length} awaiting approval`} tone="blue" />
-      <MetricCard icon="fa-calendar-check" value={analytics.rangedAppointments.length} label="Appointments" note={`${analytics.rangedAppointments.filter(item => statusLabel(item.status) === 'Completed').length} completed`} tone="purple" />
       <MetricCard icon="fa-syringe" value={analytics.rangedVaccineRecords.length} label="Recorded vaccine doses" note={`${analytics.infants.filter(item => (item.vaccines || []).length > 0).length} infants reached`} tone="green" />
       <MetricCard icon="fa-file-medical" value={analytics.clinicalCount} label="Clinical records" note={`${analytics.rangedGrowthRecords.length} growth measurements`} tone="orange" />
       <MetricCard icon="fa-user-group" value={analytics.caregivers.length} label="Caregiver links" note="Active assignments" tone="teal" />
       <MetricCard icon="fa-hand-holding-heart" value={analytics.rangedConcerns.length} label="Care requests" note="Family concerns in period" tone="pink" />
-      <MetricCard icon="fa-clock-rotate-left" value={analytics.appointmentRequests.length} label="Reschedule requests" note="All request statuses" tone="purple" />
     </section>
     <section className="analytics-breakdown-grid">
       <BreakdownCard title="Mother status" icon="fa-person-pregnant" rows={analytics.motherStatusRows} tone="pink" pieChart />
       <BreakdownCard title="Infant sex" icon="fa-baby" rows={analytics.infantSexRows} tone="blue" />
-      <BreakdownCard title="Appointment type" icon="fa-calendar-days" rows={analytics.appointmentTypeRows} total={analytics.rangedAppointments.length} tone="purple" barGraph />
-      <BreakdownCard title="Appointment status" icon="fa-calendar-check" rows={analytics.appointmentStatusRows} total={analytics.rangedAppointments.length} tone="green" />
       <BreakdownCard title="Immunization coverage" icon="fa-syringe" rows={analytics.vaccineRows} total={analytics.infants.length || 1} tone="orange" />
       <TrendCard events={analytics.rangedActivity} />
     </section>
@@ -640,15 +529,11 @@ function ReportsDetails() {
   const pageSize = 7;
   const mothers = data.mothers.filter(item => isActive(item)).map(item => ({ id: `mother-${item.id}`, type: 'Mother', name: item.name || 'Unnamed mother', details: item.status || 'Not recorded', date: item.birthDate || '—', status: item.status || 'Active', search: `${item.name} ${item.status} ${item.id}` }));
   const infants = data.infants.filter(item => isActive(item)).map(item => ({ id: `infant-${item.id}`, type: 'Infant', name: item.name || 'Unnamed infant', details: `${item.sex || 'Sex not recorded'} · ${infantAgeStatus(item.birthDate)} · Mother: ${data.mothers.find(mother => mother.id === item.motherId)?.name || 'Not linked'}`, date: item.birthDate || '—', status: item.status || 'Active', search: `${item.name} ${item.sex} ${item.id} ${item.motherId}` }));
-  const appointments = data.appointments.filter(item => !isCancelled(item)).map(item => {
-    const patient = [...data.mothers, ...data.infants].find(record => record.id === item.patientId);
-    return { id: `appointment-${item.id}`, type: 'Appointment', name: item.patient || patient?.name || 'Linked patient', details: `${item.service || 'Appointment'}${item.date ? ` · ${item.date}${item.time ? ` at ${item.time}` : ''}` : ''}`, date: patient?.birthDate || '—', status: item.status || 'Not recorded', search: `${item.patient} ${item.service} ${item.status} ${item.date} ${item.time}` };
-  });
-  const allRows = [...mothers, ...infants, ...appointments];
+  const allRows = [...mothers, ...infants];
   const recordCreatedAt = row => {
     const [prefix, ...parts] = row.id.split('-');
     const sourceId = parts.join('-');
-    const collection = prefix === 'mother' ? data.mothers : prefix === 'infant' ? data.infants : data.appointments;
+    const collection = prefix === 'mother' ? data.mothers : data.infants;
     const source = collection.find(item => item.id === sourceId);
     const parsed = Date.parse(source?.created_at || source?.createdAt || '');
     return Number.isFinite(parsed) ? parsed : 0;
@@ -659,7 +544,7 @@ function ReportsDetails() {
   const visibleRows = rows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const firstRow = rows.length ? (currentPage - 1) * pageSize + 1 : 0;
   const lastRow = Math.min(currentPage * pageSize, rows.length);
-  return <section className="reports-details-panel" aria-label="All patient and appointment records"><div className="reports-details-heading"><div><h2>All Records</h2><span>{rows.length} matching records</span></div><div className="reports-details-filters"><label><span className="sr-only">Search records</span><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="Search mother, infant, or appointment" /></label><label><span className="sr-only">Filter records</span><select value={filter} onChange={event => { setFilter(event.target.value); setPage(1); }}><option>All</option><option>Mother</option><option>Infant</option><option>Appointment</option></select></label></div></div><div className="reports-details-table-wrap"><table><thead><tr><th>Type</th><th>Name / Patient</th><th>Details</th><th>Birthdate</th><th>Status</th></tr></thead><tbody>{visibleRows.length ? visibleRows.map(row => <tr key={row.id}><td><span className={`reports-record-type ${row.type.toLowerCase()}`}>{row.type}</span></td><td>{row.name}</td><td>{row.details}</td><td>{row.date}</td><td>{row.status}</td></tr>) : <tr><td colSpan="5" className="reports-empty-row">No matching records found.</td></tr>}</tbody></table></div>{rows.length > 0 && <div className="reports-pagination"><span>Showing {firstRow}–{lastRow} of {rows.length}</span><div><button type="button" onClick={() => setPage(currentPage - 1)} disabled={currentPage === 1}>Previous</button><strong>Page {currentPage} of {totalPages}</strong><button type="button" onClick={() => setPage(currentPage + 1)} disabled={currentPage === totalPages}>Next</button></div></div>}</section>;
+  return <section className="reports-details-panel" aria-label="All patient records"><div className="reports-details-heading"><div><h2>All Records</h2><span>{rows.length} matching records</span></div><div className="reports-details-filters"><label><span className="sr-only">Search records</span><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="Search mother or infant" /></label><label><span className="sr-only">Filter records</span><select value={filter} onChange={event => { setFilter(event.target.value); setPage(1); }}><option>All</option><option>Mother</option><option>Infant</option></select></label></div></div><div className="reports-details-table-wrap"><table><thead><tr><th>Type</th><th>Name / Patient</th><th>Details</th><th>Birthdate</th><th>Status</th></tr></thead><tbody>{visibleRows.length ? visibleRows.map(row => <tr key={row.id}><td><span className={`reports-record-type ${row.type.toLowerCase()}`}>{row.type}</span></td><td>{row.name}</td><td>{row.details}</td><td>{row.date}</td><td>{row.status}</td></tr>) : <tr><td colSpan="5" className="reports-empty-row">No matching records found.</td></tr>}</tbody></table></div>{rows.length > 0 && <div className="reports-pagination"><span>Showing {firstRow}–{lastRow} of {rows.length}</span><div><button type="button" onClick={() => setPage(currentPage - 1)} disabled={currentPage === 1}>Previous</button><strong>Page {currentPage} of {totalPages}</strong><button type="button" onClick={() => setPage(currentPage + 1)} disabled={currentPage === totalPages}>Next</button></div></div>}</section>;
 }
 
 export default function AdminReports() {
