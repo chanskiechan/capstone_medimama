@@ -14,6 +14,11 @@ export { AdminDashboard } from './AdminPages';
 
 const Icon = ({ name }) => <i className={`fa-solid fa-${name}`} />;
 const Toast = ({ message }) => message ? <p className="admin-toast" role="status"><Icon name="circle-check" /> {message}</p> : null;
+const normalizeMobile = value => {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits.length === 11 && digits.startsWith('0') ? digits.slice(1) : digits;
+};
+const validEmail = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
 function Modal({ title, children, close, showClose = true }) {
   const canClose = showClose;
   return <div className="admin-modal" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && canClose && close()}><section role="dialog" aria-modal="true" aria-label={title}>{canClose && <button className="close" type="button" onClick={() => close()} aria-label="Close">×</button>}<p className="eyebrow">MediMama Admin</p><h2>{title}</h2>{children}</section></div>;
@@ -73,6 +78,7 @@ function MotherPatientForm({ initial = {}, onSave, onCancel, cancelLabel = 'Canc
   const [maternalStatus, setMaternalStatus] = useState(initial.status || 'Pregnant');
   const [gestationWeeks, setGestationWeeks] = useState(initial.gestationWeeks ?? '');
   const deliveryWindow = expectedDeliveryWindow(gestationWeeks, today());
+  const contact = normalizeMobile(initial.contact);
   const nameParts = String(initial.name || '').trim().split(/\s+/).filter(Boolean);
   const suffixTokens = ['Jr', 'Jr.', 'Sr', 'Sr.', 'II', 'III', 'IV', 'V'];
   const parsedSuffix = suffixTokens.includes(nameParts.at(-1)) ? nameParts.at(-1) : '';
@@ -89,6 +95,8 @@ function MotherPatientForm({ initial = {}, onSave, onCancel, cancelLabel = 'Canc
     <label>Suffix (optional)<input name="suffix" maxLength="10" defaultValue={suffix} /></label>
     <label>Address<input name="address" required defaultValue={initial.address || ''} /></label>
     <label>Birthdate<input name="birthDate" type="date" max={today()} required defaultValue={initial.birthDate || ''} /></label>
+    <label>Contact number<input name="contact" required inputMode="numeric" pattern="9[0-9]{9}" maxLength="10" defaultValue={contact} onInput={event => { event.currentTarget.value = normalizeMobile(event.currentTarget.value).slice(0, 10); }} placeholder="9XXXXXXXXX" /><small>Enter 10 digits starting with 9.</small></label>
+    <label>Email address<input name="email" type="email" required defaultValue={initial.email || ''} placeholder="mother@example.com" /></label>
     <label>Status<select name="status" value={maternalStatus} onChange={event => setMaternalStatus(event.target.value)} required><option>Pregnant</option><option value="Postnatal">Delivered</option></select></label>
     <label>{maternalStatus === 'Postnatal' ? 'Actual delivery date' : 'Expected delivery date'}<input name="deliveryDate" type="date" min={maternalStatus === 'Postnatal' ? undefined : deliveryWindow.min} max={maternalStatus === 'Postnatal' ? today() : deliveryWindow.max} required defaultValue={initial.deliveryDate || ''} />{maternalStatus === 'Pregnant' && <small>Allowed range: {deliveryWindow.min} to {deliveryWindow.max}.</small>}</label>
     <label>Pregnancy weeks<input name="gestationWeeks" type="number" min="0" max="45" value={gestationWeeks} onChange={event => setGestationWeeks(event.target.value)} /><small>Enter the current gestational age in weeks.</small></label>
@@ -309,11 +317,15 @@ export function Directory({ type }) {
     const infantAddress = `${String(fields.blockLot || '').trim()}, Imus City, Cavite 4103`;
     if (formMother) {
       const motherName = [fields.firstName, fields.middleName, fields.lastName, fields.suffix].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+      const contactNumber = normalizeMobile(fields.contact);
+      const email = String(fields.email || '').trim().toLowerCase();
+      if (!/^9\d{9}$/.test(contactNumber)) return setNotice('Enter a valid 10-digit Philippine mobile number.');
+      if (!validEmail(email)) return setNotice('Enter a valid email address.');
       if (fields.status === 'Pregnant') {
         const deliveryError = expectedDeliveryError(fields.gestationWeeks, fields.deliveryDate, editingRecord?.gestationDate || today());
         if (deliveryError) return setNotice(deliveryError);
       }
-      const payload = { full_name: motherName, birth_date: fields.birthDate || null, address: fields.address,
+      const payload = { full_name: motherName, birth_date: fields.birthDate || null, email, contact_number: contactNumber, address: fields.address,
         maternal_status: fields.status.toLowerCase(), delivery_date: fields.deliveryDate || null,
         gestation_weeks: fields.gestationWeeks === '' ? null : Number(fields.gestationWeeks),
         gestation_date: fields.gestationDate || (fields.gestationWeeks === '' ? null : editingRecord?.gestationDate || today()),
@@ -322,10 +334,10 @@ export function Directory({ type }) {
       const { data: saved, error } = await query.select().single();
       if (error) return setNotice(`Could not save mother: ${error.message}`);
       if (editingRecord?.accountId) {
-        const { error: profileError } = await supabase.from('profiles').update({ full_name: motherName }).eq('id', editingRecord.accountId);
+        const { error: profileError } = await supabase.from('profiles').update({ full_name: motherName, phone: contactNumber }).eq('id', editingRecord.accountId);
         if (profileError) return setNotice(`Mother record saved, but the login profile could not be updated: ${profileError.message}`);
       }
-      const record = { ...editingRecord, ...fields, id: saved.id, recordCode: saved.record_code, name: saved.full_name, birthDate: saved.birth_date, contact: saved.contact_number, address: saved.address, status: saved.maternal_status === 'postnatal' ? 'Postnatal' : 'Pregnant', deliveryDate: saved.delivery_date, gestationWeeks: saved.gestation_weeks, gestationDate: saved.gestation_date, approvalStatus: saved.status };
+      const record = { ...editingRecord, ...fields, id: saved.id, recordCode: saved.record_code, name: saved.full_name, email: saved.email, birthDate: saved.birth_date, contact: saved.contact_number, address: saved.address, status: saved.maternal_status === 'postnatal' ? 'Postnatal' : 'Pregnant', deliveryDate: saved.delivery_date, gestationWeeks: saved.gestation_weeks, gestationDate: saved.gestation_date, approvalStatus: saved.status };
       save(current => ({ ...current, mothers: editingRecord ? current.mothers.map(m => m.id === editingRecord.id ? record : m) : [...current.mothers, record] }));
       await refreshPatientData?.();
       close(); return setNotice('Mother record saved to Supabase.');
