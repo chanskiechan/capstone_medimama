@@ -160,7 +160,8 @@ function filterReportAnalytics(source, category) {
   };
 }
 
-async function downloadReportsPdf(periodLabel, categoryLabel, analytics) {
+async function downloadReportsPdf(periodLabel, category, analytics) {
+  const categoryLabel = reportCategoryLabel(category);
   const logo = await loadReportPdfLogo();
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const margin = 36;
