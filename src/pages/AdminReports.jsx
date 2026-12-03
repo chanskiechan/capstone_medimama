@@ -4,6 +4,8 @@ import { AdminShell } from '../components/AdminShell';
 import { useStore } from '../store';
 import { infantAgeStatus, session, today } from '../care';
 import { supabase } from '../lib/supabase';
+import { csvCell } from '../lib/support';
+import { drawPreparedBy } from '../lib/pdf';
 import './AdminReports.css';
 
 const isActive = item => !item?.archived && String(item?.status || '').toLowerCase() !== 'archived';
@@ -314,10 +316,12 @@ async function downloadReportsPdf(periodLabel, category, analytics) {
   if (otherReportRows.length) {
     sectionTitle(category === 'care-requests' ? 'Care request list' : category === 'announcements' ? 'Announcement list' : 'Other report records');
     drawTable(
-      [{ label: 'Type', width: 90 }, { label: 'Name / Subject', width: 140 }, { label: 'Details', width: 180 }, { label: 'Date', width: 86 }, { label: 'Status', width: pageWidth - (margin * 2) - 496 }],
+      [{ label: 'Type', width: 84 }, { label: 'Name / Subject', width: 125 }, { label: 'Details', width: 130 }, { label: 'Date', width: 94 }, { label: 'Status', width: pageWidth - (margin * 2) - 433 }],
       otherReportRows.map(row => [row.type, row.name, row.details, row.date, row.status]),
     );
   }
+
+  y = drawPreparedBy(doc, y, margin);
 
   const pageCount = doc.internal.getNumberOfPages();
   for (let page = 1; page <= pageCount; page += 1) {
@@ -341,6 +345,29 @@ async function downloadReportsPdf(periodLabel, category, analytics) {
   downloadLink.click();
   downloadLink.remove();
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
+function downloadReportsCsv(periodLabel, category, analytics) {
+  const headers = ['report category', 'reporting period', 'type', 'name / subject', 'details', 'date', 'status'];
+  const rows = analytics.reportRows.map(row => [
+    reportCategoryLabel(category),
+    periodLabel,
+    row.type,
+    row.name,
+    row.details,
+    row.date,
+    row.status,
+  ]);
+  const csv = [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `medimama-analytics-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function loadExtraRows(table, columns) {
@@ -528,7 +555,7 @@ function ReportsAnalytics() {
   ];
   return <>
     <section className="reports-date-filter" aria-label="Report date range"><label><span>Start date</span><input type="date" value={startDate} onChange={event => setStartDate(event.target.value)} required /></label><label><span>End date</span><input type="date" value={endDate} onChange={event => setEndDate(event.target.value)} required /></label>{dateRangeError && <small className="reports-pdf-error" role="alert">{dateRangeError}</small>}</section>
-    <header className="page-header reports-page-header"><div><p className="eyebrow">MEDIMAMA ADMIN</p><h1>Analytics &amp; Statistics</h1><p>Monitor patient registration, clinical records, immunization, and family care activity.</p></div><div className="reports-header-actions"><label className="analytics-period"><span>Report category</span><select value={category} onChange={event => setCategory(event.target.value)}>{reportCategoryOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><button type="button" className="reports-pdf-button" disabled={exporting || Boolean(dateRangeError)} onClick={async () => { setExportError(''); setExporting(true); try { await downloadReportsPdf(periodLabel, category, analytics); } catch (error) { console.error('Analytics PDF export failed', error); const detail = error instanceof Error && error.message ? `PDF export failed: ${error.message}` : 'PDF export failed. Please try again.'; setExportError(detail); } finally { setExporting(false); } }}><i className="fa-solid fa-file-pdf" aria-hidden="true" /> {exporting ? 'Generating PDF...' : 'Download PDF'}</button>{exportError && <small className="reports-pdf-error" role="alert">{exportError}</small>}</div></header>
+    <header className="page-header reports-page-header"><div><p className="eyebrow">MEDIMAMA ADMIN</p><h1>Analytics &amp; Statistics</h1><p>Monitor patient registration, clinical records, immunization, and family care activity.</p></div><div className="reports-header-actions"><label className="analytics-period"><span>Report category</span><select value={category} onChange={event => setCategory(event.target.value)}>{reportCategoryOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><div className="reports-export-buttons"><button type="button" className="reports-pdf-button" disabled={exporting || Boolean(dateRangeError)} onClick={async () => { setExportError(''); setExporting(true); try { await downloadReportsPdf(periodLabel, category, analytics); } catch (error) { console.error('Analytics PDF export failed', error); const detail = error instanceof Error && error.message ? `PDF export failed: ${error.message}` : 'PDF export failed. Please try again.'; setExportError(detail); } finally { setExporting(false); } }}><i className="fa-solid fa-file-pdf" aria-hidden="true" /> {exporting ? 'Generating PDF...' : 'Download PDF'}</button><button type="button" className="reports-csv-button" disabled={Boolean(dateRangeError)} onClick={() => downloadReportsCsv(periodLabel, category, analytics)}><i className="fa-solid fa-file-csv" aria-hidden="true" /> Download CSV</button></div>{exportError && <small className="reports-pdf-error" role="alert">{exportError}</small>}</div></header>
     <section className="analytics-period-note"><i className="fa-solid fa-circle-info" aria-hidden="true" /><span>Showing <strong>{periodLabel}</strong> · <strong>{categoryLabel}</strong>. Dashboard and downloaded PDF use the selected filters.</span></section>
     <section className="analytics-metrics" aria-label="Analytics summary">
       <MetricCard icon="fa-person-pregnant" value={analytics.mothers.length} label="Registered mothers" note={`${analytics.motherStatusRows[0]?.value || 0} pregnant`} tone="pink" />

@@ -7,6 +7,7 @@ import './CareWorkspace.css';
 import './CareWorkspaceCompleted.css';
 import { supabase } from '../lib/supabase';
 import { notifyEmailEvent } from '../lib/emailNotifications';
+import { drawPreparedBy } from '../lib/pdf';
 
 const fields = event => Object.fromEntries(new FormData(event.currentTarget));
 function Field({ label, name, type = 'text', value, ...props }) { return <label>{label}<input name={name} type={type} defaultValue={value ?? ''} {...props} /></label>; }
@@ -102,6 +103,7 @@ async function downloadCombinedHistoryPdf(patientName, records, recordType) {
     doc.line(margin, y + rowHeight, pageWidth - margin, y + rowHeight);
     y += rowHeight;
   });
+  drawPreparedBy(doc, y, margin);
   doc.save(`${pdfFileName(patientName)}-record-history.pdf`);
 }
 
@@ -204,6 +206,7 @@ async function downloadHistoryPdf(patientName, records, recordType, growthRecord
     [record.details, record.notes].filter(Boolean).join(' · ') || 'No details recorded.',
     record.recordedBy || record.recorded_by_label || record.actor || record.provider || record.source || 'Not recorded',
   ]));
+  drawPreparedBy(doc, y, margin);
   doc.save(`${pdfFileName(patientName)}-record-history.pdf`);
 }
 

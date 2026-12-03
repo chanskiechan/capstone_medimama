@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { jsPDF } from 'jspdf';
+import { drawPreparedBy } from '../lib/pdf';
 import { AdminShell } from '../components/AdminShell';
 import { useStore } from '../store';
 import CareWorkspace from '../components/CareWorkspace';
@@ -243,6 +244,7 @@ async function downloadClinicalHistoryPdf(patientName, records) {
     doc.line(margin, y + rowHeight, pageWidth - margin, y + rowHeight);
     y += rowHeight;
   });
+  drawPreparedBy(doc, y, margin);
   doc.save(`${clinicalPdfFileName(patientName)}-clinical-history.pdf`);
 }
 
